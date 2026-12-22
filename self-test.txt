@@ -1,0 +1,7 @@
+PASS Win32 INPUT layout
+PASS Exact click-count limit
+PASS Time limit and approximate cadence
+PASS Unlimited mode and cancellation
+PASS Cancel start countdown
+PASS Input failure stops run
+All engine tests passed; no real mouse input was generated.

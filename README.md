@@ -5,10 +5,10 @@ A lightweight Windows 10/11 mouse auto-clicker. No installer or administrator ac
 ## Getting started
 
 1. Extract the ZIP and run VoodooClick.exe. It is an unsigned local build; Windows may display a download warning.
-2. Choose the rate (1-100 actions per second), button and single/double mode.
+2. Choose the rate (1–100 actions per second), button and single/double mode.
 3. Choose **Unlimited**, **Time limit** (seconds), or **Click limit** (actions).
 4. Select follow-cursor mode or fixed position. To set a fixed screen point, move the mouse to the desired point and press F7. Alternatively select fixed position, click Capture in 3s and move the mouse to the target.
-5. Set the start delay (0-10 seconds; default 3). Press F6 or Start and move the mouse to the desired location.
+5. Set the start delay (0–10 seconds; default 3). Press F6 or Start and move the mouse to the desired location.
 6. Press F6 again or F8 to stop. The app also stops when closed or when notified of a session lock/disconnect.
 
 F6 = Start/stop. F7 = Capture position. F8 = Emergency stop.
