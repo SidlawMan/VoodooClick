@@ -2,6 +2,15 @@
 
 A lightweight Windows 10/11 mouse auto-clicker. No installer or administrator access is needed for normal desktop applications. Requires Windows .NET Framework 4.x (normally already part of Windows). Source included.
 
+## Why "Voodoo" Click? as a name? 
+
+I used to work for Voodoo PC (Bought out by HP in 2006) and I couldn't think of a name for this.
+
+## Why make this when so many are available?
+
+I wanted it just for personal use and wasn't that trustful other autoclickers and what may be hidden in them.
+I was never planning on making it public, but figured that maybe others would want one they could be confident is safe.
+
 ## Getting started
 
 1. Extract the ZIP and run VoodooClick.exe. It is an unsigned local build; Windows may display a download warning.
