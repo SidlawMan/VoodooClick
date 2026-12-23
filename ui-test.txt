@@ -1,0 +1,1 @@
+PASS 600 seconds to 10 minutes, mixed units, 24-hour boundary, zero-time rejection, count / unlimited / timed simulation, capture cancellation. PASS 100 redraws, 10 minimize/restore cycles and offscreen band/corner pixel checks. No real mouse input or global hotkeys used.

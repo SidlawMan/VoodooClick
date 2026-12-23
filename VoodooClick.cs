@@ -6,6 +6,8 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+[assembly:System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly:System.Reflection.AssemblyProduct("VoodooClick")]
 
 namespace VoodooClick
 {
@@ -19,13 +21,13 @@ namespace VoodooClick
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (args.Length == 1 && args[0] == "--ui-test") {
-                using (var window = new MainWindow()) {
+                using (var window = new MainWindow(true)) {
                     window.ShowInTaskbar = false;
                     window.StartPosition = FormStartPosition.Manual;
                     window.Location = new Point(-32000, -32000);
                     window.Show();
                     Application.DoEvents();
-                    window.PerformLayout();
+                    window.PerformLayout(); try {window.Verify(); File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ui-test.txt"),"PASS 600 seconds to 10 minutes, mixed units, 24-hour boundary, zero-time rejection, count / unlimited / timed simulation, capture cancellation. PASS 100 redraws, 10 minimize/restore cycles and offscreen band/corner pixel checks. No real mouse input or global hotkeys used.");} catch(Exception err){File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ui-error.txt"),err.ToString());return 1;}
                     using (var bmp = new Bitmap(window.Width, window.Height)) {
                         window.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
                         bmp.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui-preview.png"), System.Drawing.Imaging.ImageFormat.Png);
@@ -104,7 +106,7 @@ namespace VoodooClick
                         continue;
                     }
                     if (cancel.WaitOne(0)) break;
-                    if (!send(options)) { result = "Input was blocked or failed"; return; }
+                    if (!send(options)) { result = "Input blocked or failed"; return; }
                     Interlocked.Increment(ref total);
                     // Preserve cadence, skipping missed slots rather than sending bursts.
                     double after = elapsed.Elapsed.TotalSeconds;
@@ -160,139 +162,166 @@ namespace VoodooClick
 
     internal sealed class MainWindow : Form
     {
-        static readonly Color Bg = Color.FromArgb(19, 23, 30), PanelBg = Color.FromArgb(29, 35, 44),
-            Ink = Color.FromArgb(238, 242, 248), Muted = Color.FromArgb(158, 173, 190),
-            Accent = Color.FromArgb(103, 230, 178), Border = Color.FromArgb(58, 69, 83);
-        readonly NumericUpDown rate = Number(1, 100, 10), duration = Number(1, 86400, 60), count = Number(1, 10000000, 500), delay = Number(0, 10, 3);
-        readonly ComboBox button = Choice("Left", "Right", "Middle"), clickType = Choice("Single", "Double"),
-            mode = Choice("Unlimited", "Time limit", "Click limit"), location = Choice("Follow cursor", "Fixed position");
-        readonly Label rateHint = Caption(""), limitHint = Caption(""), positionHint = Caption("No position captured"), status = Caption("Ready"),
-            hotkeyStatus = Caption(""), total = Metric("0"), elapsed = Metric("00:00.0");
-        readonly Button capture = Action("Capture in 3s"), start = Action("Start   F6"), stop = Action("Stop   F8");
-        System.Windows.Forms.Timer ui = new System.Windows.Forms.Timer(), captureTimer = new System.Windows.Forms.Timer();
+        static readonly Color Ink=VoodooStyle.Ink, Muted=VoodooStyle.Cream, Accent=Color.LightGoldenrodYellow;
+        readonly NumericUpDown rate=Number(1,100,10), minutes=Number(0,1440,1), seconds=new SecondsField(),
+            count=Number(1,10000000,500),delay=Number(0,10,3);
+        readonly ComboBox button=Choice("Left","Right","Middle"), clickType=Choice("Single","Double"),
+            mode=Choice("Unlimited","Time limit","Click limit"),location=Choice("Follow cursor","Fixed position");
+        readonly Label rateHint=Caption(""),limitHint=Caption("Until manually stopped"),positionHint=Caption("Not set"),
+            status=Caption("Ready"),hotkeyStatus=Caption(""),total=Caption("0"),elapsed=Caption("00:00.0"),
+            limitLabel=Caption("Limit"),minLabel=Caption("min"),secLabel=Caption("sec");
+        readonly Button capture=new EnamelButton("Capture in 3s","FFFAE2","ECD9B7","B3966A"),
+            start=new EnamelButton("Start   F6","BCC335","687309","313A03"),
+            stop=new EnamelButton("Stop   F8","F09037","A54515","591401");
+        readonly System.Windows.Forms.Timer ui=new System.Windows.Forms.Timer(), captureTimer=new System.Windows.Forms.Timer();
         Engine engine;
         Point fixedPoint;
-        bool hasPosition, hotkeysOk, closing;
+        bool hasPosition,hotkeysOk,closing;
         int captureLeft;
-        Control durationRow, countRow;
-        public MainWindow()
-        {
-            Text = "VoodooClick  |  v0.1";
-            Font = new Font("Segoe UI", 10f);
-            ForeColor = Ink; BackColor = Bg;
-            StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(560, 680);
-            MinimumSize = new Size(510, 695);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Bg, ColumnCount = 1, RowCount = 5, Padding = new Padding(20, 14, 20, 14) };
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 83));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            Controls.Add(root);
-            var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0) };
-            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
-            heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 47)); heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
-            var brand = new Label { Text = "VoodooClick", ForeColor = Ink, Font = new Font("Segoe UI Semibold", 22), AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0) };
-            heading.Controls.Add(brand, 0, 0);
-            var version = Caption("v0.1"); version.ForeColor = Accent; version.TextAlign = ContentAlignment.MiddleRight; version.Dock = DockStyle.Fill;
-            heading.Controls.Add(version, 1, 0);
-            heading.Controls.Add(Caption("Windows mouse automation"), 0, 1);
-            root.Controls.Add(heading, 0, 0);
-            var settings = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = PanelBg, Padding = new Padding(14, 8, 14, 8), ColumnCount = 2, RowCount = 10, Margin = new Padding(0,0,0,10) };
-            settings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46)); settings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
-            for (int i=0;i<10;i++) settings.RowStyles.Add(new RowStyle(SizeType.Percent, 10));
-            root.Controls.Add(settings, 0, 1);
-            AddRow(settings, 0, "Clicks / second", rate);
-            AddRow(settings, 1, "", rateHint);
-            AddRow(settings, 2, "Mouse button", button);
-            AddRow(settings, 3, "Click type", clickType);
-            AddRow(settings, 4, "Run duration", mode);
-            var limits = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
-            durationRow = Field("Seconds", duration); countRow = Field("Actions", count);
-            limits.Controls.Add(durationRow); limits.Controls.Add(countRow);
-            limits.Controls.Add(limitHint); limitHint.Dock = DockStyle.Fill; limitHint.TextAlign = ContentAlignment.MiddleLeft;
-            settings.Controls.Add(limits, 1, 5);
-            var limitLabel = Caption("Limit"); limitLabel.Dock = DockStyle.Fill; limitLabel.TextAlign = ContentAlignment.MiddleLeft; settings.Controls.Add(limitLabel, 0, 5);
-            AddRow(settings, 6, "Cursor behavior", location);
-            var captureBox = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
-            captureBox.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); captureBox.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            captureBox.Controls.Add(positionHint, 0, 0); captureBox.Controls.Add(capture, 1, 0);
-            AddRow(settings, 7, "Fixed target  (F7)", captureBox);
-            AddRow(settings, 8, "Start delay (seconds)", delay);
-            var safety = Caption("F8 stops immediately. Set a delay to move your cursor.");
-            safety.Dock = DockStyle.Fill; safety.TextAlign = ContentAlignment.MiddleLeft;
-            settings.Controls.Add(safety, 0, 9); settings.SetColumnSpan(safety, 2);
-            var stats = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = PanelBg, ColumnCount = 2, RowCount = 2, Padding = new Padding(14,6,14,6), Margin = new Padding(0,0,0,10) };
-            stats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); stats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            stats.RowStyles.Add(new RowStyle(SizeType.Absolute, 23)); stats.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            stats.Controls.Add(Caption("Completed actions"),0,0); stats.Controls.Add(Caption("Elapsed"),1,0);
-            stats.Controls.Add(total,0,1); stats.Controls.Add(elapsed,1,1);
-            root.Controls.Add(stats,0,2);
-            var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0) };
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); actions.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-            start.BackColor = Accent; start.ForeColor = Bg; start.FlatAppearance.BorderSize = 0;
-            stop.BackColor = Color.FromArgb(87, 35, 45); stop.ForeColor = Color.FromArgb(255, 200, 205);
-            actions.Controls.Add(start,0,0); actions.Controls.Add(stop,1,0);
-            status.Dock = DockStyle.Fill; status.TextAlign = ContentAlignment.MiddleLeft;
-            actions.Controls.Add(status,0,1); actions.SetColumnSpan(status,2);
-            root.Controls.Add(actions,0,3);
-            hotkeyStatus.Dock = DockStyle.Fill; hotkeyStatus.TextAlign = ContentAlignment.MiddleLeft;
-            root.Controls.Add(hotkeyStatus,0,4);
-            rate.ValueChanged += delegate { UpdateOptions(); };
-            clickType.SelectedIndexChanged += delegate { UpdateOptions(); };
-            mode.SelectedIndexChanged += delegate { UpdateOptions(); };
-            location.SelectedIndexChanged += delegate { UpdateOptions(); };
-            capture.Click += delegate { BeginCapture(); };
-            start.Click += delegate { Toggle(); }; stop.Click += delegate { StopRun(); };
-            ui.Interval = 50; ui.Tick += delegate { RefreshRun(); };
-            captureTimer.Interval = 1000; captureTimer.Tick += delegate {
-                captureLeft--; if (captureLeft <= 0) { captureTimer.Stop(); CapturePoint(); }
-                else capture.Text = "In " + captureLeft + "s";
+        readonly bool testing;
+        int simulated;
+        int Duration {get{return (int)(minutes.Value*60+seconds.Value);}set{minutes.Value=value/60;seconds.Value=value%60;}}
+        sealed class SecondsField : NumericUpDown {
+            public SecondsField(){Maximum=59;BackColor=VoodooStyle.Field;ForeColor=Ink;BorderStyle=BorderStyle.FixedSingle;UpdateEditText();}
+            protected override void UpdateEditText(){Text=Value.ToString("00");}
+        }
+        static NumericUpDown Number(int min,int max,int val){
+            return new NumericUpDown{Minimum=min,Maximum=max,Value=val,BackColor=VoodooStyle.Field,ForeColor=Ink,BorderStyle=BorderStyle.FixedSingle};
+        }
+        static ComboBox Choice(params string[] items){
+            var c=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=VoodooStyle.Field,ForeColor=Ink};
+            c.Items.AddRange(items);c.SelectedIndex=0;return c;
+        }
+        static Label Caption(string t){return new Label{Text=t,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,ForeColor=Ink};}
+        void Put(Control c,int x,int y,int w,int h,float size=16,bool bold=false){
+            c.Font=VoodooStyle.Type(size,bold);c.SetBounds(x,y,w,h);Controls.Add(c);
+            if(c is NumericUpDown || c is ComboBox)c.Top=y+(h-c.Height)/2;
+        }
+        public MainWindow(bool test=false){
+            testing=test;SuspendLayout();DoubleBuffered=true;Text="VoodooClick v1.0.1";Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
+            AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
+            ClientSize=new Size(540,546);BackColor=VoodooStyle.Paper;ForeColor=Ink;
+            var art=new PictureBox{SizeMode=PictureBoxSizeMode.StretchImage};
+            using(var stream=typeof(MainWindow).Assembly.GetManifestResourceStream("Banner.png"))
+            using(var img=Image.FromStream(stream))art.Image=new Bitmap(img);
+            art.Paint+=delegate(object sender,PaintEventArgs e){
+                using(var f=VoodooStyle.Type(16,true))TextRenderer.DrawText(e.Graphics,"v1.0.1",f,new Rectangle(art.Width*85/100,0,art.Width*15/100,art.Height),Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
             };
-            LoadPreferences();
-            UpdateOptions(); SetRunning(false); ui.Start();
-            SystemEvents.SessionSwitch += SessionChanged;
+            Put(art,0,0,540,40);
+            string[] names={"Clicks per second","Mouse button","Click type","Run duration","Limit","Cursor behavior","Fixed target (F7)","Start delay"};
+            var fields=new Control[]{rate,button,clickType,mode,minutes,location,positionHint,delay};
+            for(int i=0;i<8;i++){
+                int y=56+i*42;
+                var label=i==4?limitLabel:Caption(names[i]);Put(label,24,y,200,32,16,true);
+                fields[i].AccessibleName=names[i];Put(fields[i],227,y,i==0||i==4||i==7?86:i==6?163:288,32,i==6?15:16);
+            }
+            Put(rateHint,329,56,200,32,14);Put(minLabel,319,224,50,32,15);
+            Put(seconds,375,224,84,32);Put(secLabel,468,224,55,32,15);
+            Put(count,227,224,165,32);Put(limitHint,227,224,300,32,15);
+            minutes.AccessibleName="Minutes";seconds.AccessibleName="Seconds";count.AccessibleName="Number of actions";
+            Put(capture,391,308,124,32,14,true);Put(Caption("sec"),320,350,50,32,15);
+            var stats=Caption("Completed actions");var time=Caption("Elapsed");
+            Put(stats,24,396,158,56,14,true);Put(total,184,396,112,56,20);
+            Put(time,299,396,78,56,14,true);Put(elapsed,377,396,161,56,22);
+            foreach(Control c in new Control[]{stats,time,total,elapsed})c.BackColor=VoodooStyle.Stats;
+            Put(start,22,465,241,46,19,true);Put(stop,277,465,241,46,19,true);
+            Put(status,16,514,209,29,13,true);Put(hotkeyStatus,225,514,306,29,12);
+            foreach(Control c in new Control[]{start,stop,status,hotkeyStatus}){c.BackColor=VoodooStyle.Espresso;c.ForeColor=Muted;}
+            // Dock the footer first (last in z-order), then the stats strip above it.
+            MountBand(statsBand,396,56,VoodooStyle.Stats,stats,time,total,elapsed);
+            MountBand(footer,452,94,VoodooStyle.Espresso,start,stop,status,hotkeyStatus);
+            var tip=new ToolTip();status.TextChanged+=delegate{tip.SetToolTip(status,status.Text);};
+            rate.ValueChanged+=delegate{UpdateOptions();};clickType.SelectedIndexChanged+=delegate{UpdateOptions();};
+            mode.SelectedIndexChanged+=delegate{UpdateOptions();};location.SelectedIndexChanged+=delegate{UpdateOptions();};
+            minutes.ValueChanged+=delegate{seconds.Maximum=minutes.Value==1440?0:59;};
+            capture.Click+=delegate{BeginCapture();};start.Click+=delegate{Toggle();};stop.Click+=delegate{StopRun();};
+            ui.Interval=50;ui.Tick+=delegate{RefreshRun();};
+            captureTimer.Interval=1000;captureTimer.Tick+=delegate{
+                if(--captureLeft<=0)CapturePoint();else capture.Text="In "+captureLeft+"s";
+            };
+            if(!testing)LoadPreferences();
+            UpdateOptions();SetRunning(false);ui.Start();SystemEvents.SessionSwitch+=SessionChanged;
+            ResumeLayout(true);
         }
-        static NumericUpDown Number(int min, int max, int val)
-        {
-            return new NumericUpDown { Minimum = min, Maximum = max, Value = val, BackColor = Bg, ForeColor = Ink, BorderStyle = BorderStyle.FixedSingle, ThousandsSeparator = true, TextAlign = HorizontalAlignment.Right, Dock = DockStyle.Fill, Margin = new Padding(0,4,0,0) };
+        readonly Panel statsBand=new SolidBand(), footer=new SolidBand();
+        void MountBand(Panel band,int top,int height,Color color,params Control[] children){
+            band.SuspendLayout();
+            band.BackColor=color;
+            band.SetBounds(0,top,540,height);
+            band.Dock=DockStyle.Bottom;
+            foreach(var child in children){
+                int y=child.Top-top;
+                band.Controls.Add(child);
+                child.Top=y;
+            }
+            Controls.Add(band);
+            band.ResumeLayout(false);
         }
-        static ComboBox Choice(params string[] items)
-        {
-            var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Bg, ForeColor = Ink, Dock = DockStyle.Fill, Margin = new Padding(0,4,0,0) };
-            c.Items.AddRange(items); c.SelectedIndex = 0; return c;
+        void CheckBand(Panel band){
+            using(var bmp=new Bitmap(band.Width,band.Height)){
+                band.DrawToBitmap(bmp,band.ClientRectangle);
+                for(int y=0;y<band.Height;y+=3)
+                    for(int x=0;x<band.Width;x+=3){
+                        bool covered=false;
+                        foreach(Control c in band.Controls)if(c.Bounds.Contains(x,y)){covered=true;break;}
+                        if(!covered && bmp.GetPixel(x,y).ToArgb()!=band.BackColor.ToArgb())
+                            throw new Exception("Background mismatch at "+x+", "+y);
+                    }
+                if(band==footer)foreach(Button button in new[]{start,stop}){
+                    if(bmp.GetPixel(button.Left,button.Top).ToArgb()!=band.BackColor.ToArgb())
+                        throw new Exception("Button corner mismatch");
+                }
+            }
         }
-        static Label Caption(string s) { return new Label { Text = s, ForeColor = Muted, AutoEllipsis = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0), Font = new Font("Segoe UI", 9f) }; }
-        static Label Metric(string s) { return new Label { Text = s, ForeColor = Ink, Dock = DockStyle.Fill, Font = new Font("Segoe UI Semibold", 20f), Margin = new Padding(0), TextAlign = ContentAlignment.MiddleLeft }; }
-        static Button Action(string s) { var b = new Button { Text = s, Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat, BackColor = Bg, ForeColor = Ink, Margin = new Padding(1), UseVisualStyleBackColor = false, Cursor = Cursors.Hand }; b.FlatAppearance.BorderColor = Border; return b; }
-        static Control Field(string unit, Control c)
-        {
-            var p = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
-            p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 65)); p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
-            p.Controls.Add(c,0,0); var l = Caption(unit); l.Padding = new Padding(6,0,0,0); p.Controls.Add(l,1,0); return p;
+        void CheckRepaints(){
+            if(!testing)throw new InvalidOperationException();
+            mode.SelectedIndex=0;delay.Value=0;Toggle();
+            for(int i=0;i<100;i++){
+                if(i%10==0){
+                    WindowState=FormWindowState.Minimized;Application.DoEvents();
+                    if(WindowState!=FormWindowState.Minimized)throw new Exception("Minimize failed");
+                    WindowState=FormWindowState.Normal;Application.DoEvents();
+                    if(WindowState!=FormWindowState.Normal)throw new Exception("Restore failed");
+                }
+                RefreshRun();
+                footer.Invalidate(new Rectangle((i*23)%footer.Width,0,95,footer.Height),true);
+                footer.Update();Application.DoEvents();
+                if(footer.Bottom!=ClientSize.Height || statsBand.Bottom!=footer.Top || footer.Width!=ClientSize.Width)
+                    throw new Exception("Band alignment failed");
+                CheckBand(footer);CheckBand(statsBand);
+            }
+            StopRun();CheckBand(footer);CheckBand(statsBand);
         }
-        static void AddRow(TableLayoutPanel p,int row,string label,Control value)
-        {
-            var l = new Label { Text = label, ForeColor = Ink, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0) };
-            value.Dock = DockStyle.Fill; p.Controls.Add(l,0,row); p.Controls.Add(value,1,row);
+        void UpdateOptions(){
+            rateHint.Text=String.Format("{0:0.##} ms per {1}",1000m/rate.Value,clickType.SelectedIndex==1?"pair":"click");
+            minutes.Visible=seconds.Visible=minLabel.Visible=secLabel.Visible=mode.SelectedIndex==1;
+            count.Visible=mode.SelectedIndex==2;limitHint.Visible=mode.SelectedIndex==0;
+            limitLabel.Text=mode.SelectedIndex==1?"Time limit":mode.SelectedIndex==2?"Actions":"Limit";
+            positionHint.Text=hasPosition?fixedPoint.X+", "+fixedPoint.Y:"Not set";
+            capture.Enabled=location.SelectedIndex==1&&engine==null&&!captureTimer.Enabled;
         }
-        void UpdateOptions()
-        {
-            rateHint.Text = String.Format("{0:0.##} ms per {1}", 1000m/rate.Value, clickType.SelectedIndex == 1 ? "pair" : "click");
-            durationRow.Visible = mode.SelectedIndex == 1; countRow.Visible = mode.SelectedIndex == 2;
-            if (durationRow.Visible) durationRow.BringToFront();
-            if (countRow.Visible) countRow.BringToFront();
-            limitHint.Visible = mode.SelectedIndex == 0; limitHint.Text = "Until manually stopped";
-            positionHint.Text = hasPosition ? fixedPoint.X + ", " + fixedPoint.Y : "Not set";
-            capture.Enabled = location.SelectedIndex == 1 && engine == null && !captureTimer.Enabled;
+        internal void Verify(){
+            mode.SelectedIndex=1;Duration=600;
+            if(minutes.Value!=10||seconds.Value!=0||!minutes.Visible||count.Visible)throw new Exception("600 second migration");
+            minutes.Value=2;seconds.Value=35;if(Duration!=155)throw new Exception("Minutes and seconds");
+            minutes.Value=1440;if(Duration!=86400)throw new Exception("Day limit");
+            hotkeysOk=true;SetRunning(false);Duration=0;Toggle();if(engine!=null)throw new Exception("Zero time");
+            mode.SelectedIndex=2;count.Value=3;delay.Value=0;rate.Value=20;
+            if(!count.Visible||seconds.Visible)throw new Exception("Count controls");
+            Toggle();Thread.Sleep(550);RefreshRun();
+            if(engine!=null||simulated!=3||total.Text!="3")throw new Exception("Count test");
+            mode.SelectedIndex=0;if(!limitHint.Visible||count.Visible)throw new Exception("Unlimited controls");
+            Toggle();Thread.Sleep(90);StopRun();if(engine!=null||simulated<=3)throw new Exception("Unlimited stop");
+            mode.SelectedIndex=1;Duration=1;Toggle();Thread.Sleep(1250);RefreshRun();
+            if(engine!=null||status.Text!="Time limit reached")throw new Exception("Timed stop");
+            location.SelectedIndex=1;BeginCapture();StopRun();if(captureTimer.Enabled)throw new Exception("Capture cancel");
+            CheckRepaints();location.SelectedIndex=0;mode.SelectedIndex=1;Duration=600;rate.Value=10;delay.Value=3;
+            status.Text="Ready";total.Text="0";elapsed.Text="00:00.0";hotkeyStatus.Text="F6 Start / stop    F7 Capture    F8 Emergency stop";
         }
         void BeginCapture()
         {
-            if (engine != null || location.SelectedIndex != 1) return;
+            if (engine != null || location.SelectedIndex != 1) return; location.Enabled=false;
             captureLeft = 3; capture.Text = "In 3s"; capture.Enabled = false; captureTimer.Start();
             status.Text = "Move your cursor to the target";
             start.Enabled = false; stop.Enabled = true;
@@ -300,13 +329,13 @@ namespace VoodooClick
         void CapturePoint()
         {
             if (engine != null) return;
-            captureTimer.Stop(); capture.Text = "Capture in 3s";
+            captureTimer.Stop(); location.Enabled=true; capture.Text = "Capture in 3s";
             location.SelectedIndex = 1; fixedPoint = Cursor.Position; hasPosition = true;
             status.Text = "Fixed position saved"; UpdateOptions(); SetRunning(false);
         }
         void SetRunning(bool active)
         {
-            foreach (Control c in new Control[] { rate, duration, count, delay, button, clickType, mode, location }) c.Enabled = !active;
+            foreach (Control c in new Control[] { rate, minutes, seconds, count, delay, button, clickType, mode, location }) c.Enabled = !active;
             capture.Enabled = !active && location.SelectedIndex == 1 && !captureTimer.Enabled;
             start.Enabled = !active && hotkeysOk && !captureTimer.Enabled; stop.Enabled = active || captureTimer.Enabled;
         }
@@ -314,17 +343,18 @@ namespace VoodooClick
         {
             if (engine != null) { StopRun(); return; }
             if (!hotkeysOk || captureTimer.Enabled) return;
-            if (location.SelectedIndex == 1 && !hasPosition) { status.Text = "Capture a fixed position with F7 first."; return; }
+            if (location.SelectedIndex == 1 && !hasPosition) { status.Text = "Capture a position first"; return; }
+            if(mode.SelectedIndex==1 && Duration==0){status.Text="Enter a time above zero";return;}
             var opts = new RunOptions { Rate = (int)rate.Value, DelaySeconds = (int)delay.Value,
-                DurationSeconds = (int)duration.Value, Count = (int)count.Value, Button = button.SelectedIndex,
+                DurationSeconds = Duration, Count = (int)count.Value, Button = button.SelectedIndex,
                 Double = clickType.SelectedIndex == 1, Fixed = location.SelectedIndex == 1, Position = fixedPoint, Mode = mode.SelectedIndex };
             SavePreferences();
             total.Text = "0"; elapsed.Text = "00:00.0";
-            engine = new Engine(opts, Native.Click); SetRunning(true); engine.Start(); RefreshRun();
+            engine = new Engine(opts, testing ? new Func<RunOptions,bool>(delegate { Interlocked.Increment(ref simulated);return true; }) : Native.Click); SetRunning(true); engine.Start(); RefreshRun();
         }
         void StopRun()
         {
-            if (captureTimer.Enabled) { captureTimer.Stop(); capture.Text = "Capture in 3s"; status.Text = "Capture cancelled"; }
+            if (captureTimer.Enabled) { captureTimer.Stop(); location.Enabled=true; capture.Text = "Capture in 3s"; status.Text = "Capture cancelled"; }
             if (engine != null) { engine.Stop(); RefreshRun(); }
             else SetRunning(false);
         }
@@ -334,8 +364,8 @@ namespace VoodooClick
             total.Text = engine.Total.ToString("N0");
             var t = TimeSpan.FromSeconds(engine.Seconds);
             elapsed.Text = String.Format("{0:00}:{1:00}.{2}", (int)t.TotalMinutes, t.Seconds, t.Milliseconds / 100);
-            if (engine.Phase == 1) { status.Text = "Starting in " + Math.Ceiling(engine.RemainingDelay) + "s   |   F8 to cancel"; status.ForeColor = Accent; }
-            else if (engine.Phase == 2) { status.Text = "Clicking   |   F6 / F8 to stop"; status.ForeColor = Accent; }
+            if (engine.Phase == 1) { status.Text = "Starting in " + Math.Ceiling(engine.RemainingDelay) + "s"; status.ForeColor = Accent; }
+            else if (engine.Phase == 2) { status.Text = "Clicking"; status.ForeColor = Accent; }
             else if (engine.Phase == 3)
             {
                 status.Text = engine.Result; status.ForeColor = Muted;
@@ -345,21 +375,22 @@ namespace VoodooClick
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            if(testing)return;
             bool a = Native.RegisterHotKey(Handle, 1, 0x4000, (uint)Keys.F6);
             bool b = Native.RegisterHotKey(Handle, 2, 0x4000, (uint)Keys.F8);
             bool c = Native.RegisterHotKey(Handle, 3, 0x4000, (uint)Keys.F7);
             hotkeysOk = a && b;
-            hotkeyStatus.Text = hotkeysOk ? "F6  Start / stop    •    F8  Emergency stop" + (c ? "    •    F7  Capture" : "    •    F7 unavailable") : "F6/F8 unavailable. Close conflicting apps and restart.";
+            hotkeyStatus.Text = hotkeysOk ? "F6 Start / stop    "+(c?"F7 Capture":"F7 busy")+"    F8 Emergency stop" : "F6/F8 busy. Close conflicting apps and restart.";
             SetRunning(false);
         }
         protected override void OnHandleDestroyed(EventArgs e)
         {
-            if (IsHandleCreated) { Native.UnregisterHotKey(Handle, 1); Native.UnregisterHotKey(Handle, 2); Native.UnregisterHotKey(Handle, 3); }
+            if (!testing && IsHandleCreated) { Native.UnregisterHotKey(Handle, 1); Native.UnregisterHotKey(Handle, 2); Native.UnregisterHotKey(Handle, 3); }
             base.OnHandleDestroyed(e);
         }
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == 0x0312)
+            if (!testing && m.Msg == 0x0312)
             {
                 int id = m.WParam.ToInt32();
                 if (id == 1) Toggle(); else if (id == 2) StopRun(); else if (id == 3 && engine == null) CapturePoint();
@@ -382,17 +413,16 @@ namespace VoodooClick
                 button.SelectedIndex = Clamp(Int32.Parse(p[1]),0,2);
                 clickType.SelectedIndex = Clamp(Int32.Parse(p[2]),0,1);
                 mode.SelectedIndex = Clamp(Int32.Parse(p[3]),0,2);
-                duration.Value = Clamp(Int32.Parse(p[4]),1,86400);
+                Duration = Clamp(Int32.Parse(p[4]),1,86400);
                 count.Value = Clamp(Int32.Parse(p[5]),1,10000000);
                 delay.Value = Clamp(Int32.Parse(p[6]),0,10);
             } catch { }
         }
         static int Clamp(int value, int min, int max) { return Math.Max(min,Math.Min(max,value)); }
-        void SavePreferences()
-        {
+        void SavePreferences(){ if(testing)return;
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(PrefPath));
-                File.WriteAllLines(PrefPath, new[] { rate.Value.ToString(), button.SelectedIndex.ToString(), clickType.SelectedIndex.ToString(), mode.SelectedIndex.ToString(), duration.Value.ToString(), count.Value.ToString(), delay.Value.ToString() });
+                File.WriteAllLines(PrefPath, new[] { rate.Value.ToString(), button.SelectedIndex.ToString(), clickType.SelectedIndex.ToString(), mode.SelectedIndex.ToString(), Duration.ToString(), count.Value.ToString(), delay.Value.ToString() });
             } catch { }
         }
         protected override void Dispose(bool disposing)
@@ -442,6 +472,9 @@ namespace VoodooClick
         }
     }
 }
+
+
+
 
 
 

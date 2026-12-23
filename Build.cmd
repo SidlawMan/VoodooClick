@@ -7,5 +7,6 @@ if not exist "%CSC%" (
   echo The Windows .NET Framework compiler was not found.
   exit /b 1
 )
-"%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:VoodooClick.exe VoodooClick.cs
+"%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /win32icon:Mask.ico /resource:Banner.png,Banner.png /out:VoodooClick.exe VoodooClick.cs VoodooStyle.cs
 exit /b %ERRORLEVEL%
+
